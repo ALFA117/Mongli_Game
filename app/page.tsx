@@ -11,6 +11,7 @@ import LoadingScreen from "@/components/LoadingScreen";
 import ScanlineOverlay from "@/components/ScanlineOverlay";
 import AudioToggle from "@/components/AudioToggle";
 import OnboardingModal from "@/components/OnboardingModal";
+import NoirAmbient from "@/components/NoirAmbient";
 import { playChoice, startAudioOnFirstInteraction } from "@/lib/audio";
 import { switchToGalileo } from "@/lib/og-chain";
 import { createGuestSession } from "@/lib/guest";
@@ -49,6 +50,7 @@ function LandingContent() {
 
   return (
     <div className="min-h-screen flex flex-col relative overflow-x-clip" onClick={startAudio}>
+      <NoirAmbient />
       <Cursor />
       <ScanlineOverlay />
       <AudioToggle />
