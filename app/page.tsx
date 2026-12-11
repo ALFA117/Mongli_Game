@@ -48,7 +48,7 @@ function LandingContent() {
   if (loading) return <LoadingScreen onComplete={finishIntro} />;
 
   return (
-    <div className="min-h-screen flex flex-col relative" onClick={startAudio}>
+    <div className="min-h-screen flex flex-col relative overflow-x-clip" onClick={startAudio}>
       <Cursor />
       <ScanlineOverlay />
       <AudioToggle />
@@ -234,7 +234,7 @@ function LandingContent() {
         <div className="max-w-4xl mx-auto">
           <div className="flex flex-col sm:flex-row items-center justify-between gap-4 text-[9px] font-body text-noir-muted/40">
             <p>Construido para Zero Cup 2026 · 0G Labs</p>
-            <div className="flex items-center gap-4">
+            <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2">
               <a href="https://github.com/ALFA117/Mongli_Game" target="_blank" rel="noopener noreferrer"
                 className="hover:text-noir-accent transition-colors">GitHub</a>
               <a href="https://chainscan-galileo.0g.ai/address/0x81B600E7ACE4CEe5D698C39368B615A732d0E9f8"
