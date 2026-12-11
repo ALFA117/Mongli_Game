@@ -11,6 +11,9 @@ import { useEffect, useRef } from "react";
  * - prefers-reduced-motion: draws a single static frame.
  * - Pauses when the tab is hidden or the canvas is offscreen.
  * - devicePixelRatio capped at 2; particle count scales with the viewport.
+ * - The fog lives on its own low-resolution canvas that the browser stretches,
+ *   repainted at about 20 fps; only the dust is redrawn every frame. On devices
+ *   that cannot keep up (no GPU), the dust count and fog rate drop.
  */
 
 type RGB = [number, number, number];
@@ -48,14 +51,18 @@ const FALLBACK = {
 // Wisp anchors (fractions of the viewport) favour the sides and the bottom,
 // where the layout is empty, so the fog stays out of the way of the copy.
 const WISPS: Wisp[] = [
-  { ax: 0.08, ay: 0.3, rf: 0.42, sx: 0.05, sy: 0.04, phase: 0.0, alpha: 0.22, bone: false },
-  { ax: 0.93, ay: 0.62, rf: 0.46, sx: 0.04, sy: 0.05, phase: 1.7, alpha: 0.2, bone: false },
-  { ax: 0.5, ay: 1.05, rf: 0.55, sx: 0.03, sy: 0.035, phase: 3.1, alpha: 0.17, bone: false },
-  { ax: 0.78, ay: 0.08, rf: 0.34, sx: 0.06, sy: 0.03, phase: 4.4, alpha: 0.06, bone: true },
-  { ax: 0.2, ay: 0.85, rf: 0.36, sx: 0.045, sy: 0.05, phase: 5.2, alpha: 0.055, bone: true },
+  { ax: 0.08, ay: 0.3, rf: 0.42, sx: 0.12, sy: 0.09, phase: 0.0, alpha: 0.22, bone: false },
+  { ax: 0.93, ay: 0.62, rf: 0.46, sx: 0.1, sy: 0.12, phase: 1.7, alpha: 0.2, bone: false },
+  { ax: 0.5, ay: 1.05, rf: 0.55, sx: 0.08, sy: 0.085, phase: 3.1, alpha: 0.17, bone: false },
+  { ax: 0.78, ay: 0.08, rf: 0.34, sx: 0.14, sy: 0.07, phase: 4.4, alpha: 0.06, bone: true },
+  { ax: 0.2, ay: 0.85, rf: 0.36, sx: 0.11, sy: 0.12, phase: 5.2, alpha: 0.055, bone: true },
 ];
 
 const FOG_SCALE = 0.2;
+const FOG_STEP = 1 / 24; // min. seconds between fog repaints (~20 fps at 60 Hz)
+const FOG_STEP_LOW = 1 / 12;
+const DUST_STEP_LOW = 1 / 24; // low-power mode redraws the dust at ~24 fps
+const LOW_POWER_FACTOR = 0.6;
 
 function readColor(name: string, fallback: RGB): RGB {
   try {
@@ -101,10 +108,12 @@ function rng(seed: number) {
 
 export default function NoirAmbient() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const fogRef = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
+    const fog = fogRef.current;
+    if (!canvas || !fog) return;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
@@ -115,7 +124,6 @@ export default function NoirAmbient() {
     const boneSprite = makeSprite(bone, 32, 0.25);
     const emberSprite = makeSprite(glow, 64, 0.12);
 
-    const fog = document.createElement("canvas");
     const fctx = fog.getContext("2d");
 
     const rand = rng(117);
@@ -125,6 +133,11 @@ export default function NoirAmbient() {
     let raf = 0;
     let last = 0;
     let time = 0;
+    let fogDue = Infinity; // time since the last fog repaint (Infinity = repaint now)
+    let avgDt = 1 / 60;
+    let samples = 0;
+    let lowPower = false;
+    let pending = 0;
     let visible = !document.hidden;
     let onscreen = true;
     const pointer = { x: 0, y: 0, tx: 0, ty: 0 };
@@ -154,7 +167,14 @@ export default function NoirAmbient() {
 
     const targetCount = () => {
       const area = w * h;
-      return Math.round(Math.min(140, Math.max(30, area / 9000)));
+      const n = Math.min(160, Math.max(32, area / 7500));
+      return Math.round(lowPower ? n * LOW_POWER_FACTOR : n);
+    };
+
+    const fitMotes = () => {
+      const n = targetCount();
+      if (motes.length > n) motes = motes.slice(0, n);
+      while (motes.length < n) motes.push(spawn(true));
     };
 
     const resize = () => {
@@ -171,6 +191,7 @@ export default function NoirAmbient() {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       fog.width = Math.max(1, Math.ceil(w * FOG_SCALE));
       fog.height = Math.max(1, Math.ceil(h * FOG_SCALE));
+      fogDue = Infinity;
 
       if (pw && ph) {
         for (const m of motes) {
@@ -178,9 +199,7 @@ export default function NoirAmbient() {
           m.y *= h / ph;
         }
       }
-      const n = targetCount();
-      if (motes.length > n) motes = motes.slice(0, n);
-      while (motes.length < n) motes.push(spawn(true));
+      fitMotes();
     };
 
     const drawFog = (t: number) => {
@@ -190,10 +209,10 @@ export default function NoirAmbient() {
       fctx.clearRect(0, 0, fw, fh);
       const big = Math.max(fw, fh);
       for (const wp of WISPS) {
-        const x = (wp.ax + Math.sin(t * wp.sx + wp.phase) * 0.09) * fw;
-        const y = (wp.ay + Math.cos(t * wp.sy + wp.phase * 1.3) * 0.07) * fh;
-        const r = big * wp.rf * (1 + Math.sin(t * 0.07 + wp.phase) * 0.1);
-        const a = wp.alpha * (0.75 + Math.sin(t * 0.11 + wp.phase * 2) * 0.25);
+        const x = (wp.ax + Math.sin(t * wp.sx + wp.phase) * 0.11) * fw;
+        const y = (wp.ay + Math.cos(t * wp.sy + wp.phase * 1.3) * 0.085) * fh;
+        const r = big * wp.rf * (1 + Math.sin(t * 0.15 + wp.phase) * 0.12);
+        const a = wp.alpha * (0.72 + Math.sin(t * 0.23 + wp.phase * 2) * 0.28);
         const [cr, cg, cb] = wp.bone ? bone : accent;
         const g = fctx.createRadialGradient(x, y, 0, x, y, r);
         g.addColorStop(0, `rgba(${cr},${cg},${cb},${a})`);
@@ -202,14 +221,15 @@ export default function NoirAmbient() {
         fctx.fillStyle = g;
         fctx.fillRect(0, 0, fw, fh);
       }
-      ctx.globalAlpha = 1;
-      ctx.imageSmoothingEnabled = true;
-      ctx.drawImage(fog, 0, 0, w, h);
     };
 
     const draw = (dt: number) => {
+      fogDue += dt;
+      if (fogDue >= (lowPower ? FOG_STEP_LOW : FOG_STEP)) {
+        fogDue = 0;
+        drawFog(time);
+      }
       ctx.clearRect(0, 0, w, h);
-      drawFog(time);
 
       pointer.x += (pointer.tx - pointer.x) * 0.04;
       pointer.y += (pointer.ty - pointer.y) * 0.04;
@@ -247,7 +267,20 @@ export default function NoirAmbient() {
       const dt = last ? Math.min(0.05, (now - last) / 1000) : 0;
       last = now;
       time += dt;
-      draw(dt);
+      if (dt > 0 && !lowPower) {
+        // If the page cannot hold ~40 fps for a few seconds, lighten the layer.
+        avgDt += (dt - avgDt) * 0.05;
+        samples++;
+        if (samples > 120 && avgDt > 1 / 40) {
+          lowPower = true;
+          fitMotes();
+        }
+      }
+      pending += dt;
+      if (!lowPower || pending >= DUST_STEP_LOW) {
+        draw(pending);
+        pending = 0;
+      }
       schedule();
     };
 
@@ -261,11 +294,14 @@ export default function NoirAmbient() {
       if (raf) cancelAnimationFrame(raf);
       raf = 0;
       last = 0;
+      pending = 0;
     };
 
     const renderStatic = () => {
-      // One calm frame: fog mid-drift and the dust where it was seeded.
-      time = 12;
+      // Reduced motion: one calm frame (fog mid-drift, dust where it was
+      // seeded). Otherwise (paused and resized) redraw the current pose.
+      if (reduced) time = 12;
+      fogDue = Infinity;
       draw(0);
     };
 
@@ -323,11 +359,9 @@ export default function NoirAmbient() {
   }, []);
 
   return (
-    <canvas
-      ref={canvasRef}
-      aria-hidden="true"
-      className="pointer-events-none fixed inset-0 block h-full w-full"
-      style={{ zIndex: -1 }}
-    />
+    <div aria-hidden="true" className="pointer-events-none fixed inset-0" style={{ zIndex: -1 }}>
+      <canvas ref={fogRef} className="absolute inset-0 block h-full w-full" />
+      <canvas ref={canvasRef} className="absolute inset-0 block h-full w-full" />
+    </div>
   );
 }

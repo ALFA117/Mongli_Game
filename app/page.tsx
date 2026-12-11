@@ -60,9 +60,9 @@ function LandingContent() {
       <header className="flex items-center justify-between p-4 sm:p-6 relative z-50">
         <motion.div initial={{ opacity: 0, x: -20 }} animate={{ opacity: 1, x: 0 }}
           className="flex items-center gap-2 sm:gap-3">
-          <span className="font-display text-xs text-noir-muted tracking-[0.3em] uppercase">Zero Cup 2026</span>
+          <span className="font-display text-xs text-noir-muted tracking-[0.2em] sm:tracking-[0.3em] uppercase">Zero Cup 2026</span>
           <span className="w-1 h-1 bg-noir-accent/50 rounded-full" />
-          <span className="font-body text-[10px] text-noir-muted/50">0G Labs</span>
+          <span className="font-body text-[10px] text-noir-muted/50 whitespace-nowrap">0G Labs</span>
         </motion.div>
         <motion.div initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }}>
           <WalletButton />
